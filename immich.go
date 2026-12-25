@@ -111,10 +111,10 @@ func (c *immichClient) validate() error {
 }
 
 type immichAsset struct {
-	ID            string    `json:"id"`
-	Type          string    `json:"type"`
-	Duration      string    `json:"duration"` // "0:00:12.345678" for a video
-	FileCreatedAt time.Time `json:"fileCreatedAt"`
+	ID            string         `json:"id"`
+	Type          string         `json:"type"`
+	Duration      immichDuration `json:"duration"`
+	FileCreatedAt time.Time      `json:"fileCreatedAt"`
 	ExifInfo      *struct {
 		Latitude  *float64 `json:"latitude"`
 		Longitude *float64 `json:"longitude"`
@@ -131,14 +131,30 @@ func (a immichAsset) mediaType() string {
 	return "image"
 }
 
-// seconds turns Immich's "H:MM:SS.ffffff" duration into seconds; 0 for an
-// image or anything it can't read.
-func (a immichAsset) seconds() float64 {
-	if a.Type != "VIDEO" {
-		return 0
+// immichDuration is a video's length in seconds, read from any Immich: whole
+// milliseconds since Immich 3 (null for a photo), "H:MM:SS.ffffff" text before
+// that. Anything it can't read is 0, never an error: an error here fails the
+// whole search, and so the trip's sync.
+type immichDuration float64
+
+func (d *immichDuration) UnmarshalJSON(b []byte) error {
+	*d = 0
+	var text string
+	if json.Unmarshal(b, &text) == nil {
+		*d = immichDuration(clockSeconds(text)) // null leaves text empty: 0
+		return nil
 	}
-	parts := strings.Split(strings.TrimSpace(a.Duration), ":")
-	if len(parts) == 0 || len(parts) > 3 {
+	var ms float64
+	if json.Unmarshal(b, &ms) == nil && ms > 0 {
+		*d = immichDuration(ms / 1000)
+	}
+	return nil
+}
+
+// clockSeconds turns "H:MM:SS.ffffff" into seconds; 0 for anything it can't read.
+func clockSeconds(text string) float64 {
+	parts := strings.Split(strings.TrimSpace(text), ":")
+	if len(parts) > 3 {
 		return 0
 	}
 	total := 0.0
@@ -149,7 +165,15 @@ func (a immichAsset) seconds() float64 {
 		}
 		total = total*60 + v
 	}
-	return math.Round(total*10) / 10
+	return total
+}
+
+// seconds is a video's length to a tenth of a second; 0 for an image.
+func (a immichAsset) seconds() float64 {
+	if a.Type != "VIDEO" {
+		return 0
+	}
+	return math.Round(float64(a.Duration)*10) / 10
 }
 
 // searchRange pages through /api/search/metadata for the photos and videos

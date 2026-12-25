@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.20.2 (unreleased)
+
+### Server (task 279)
+- A trip with a video syncs its photos again on Immich 3 and 4. They send a video's length as whole milliseconds; the server expected the "0:00:12.3" text of Immich 2, and one such number failed the trip's whole photo search. Both forms are read now, and a length that can't be read counts as 0 instead of stopping the sync.
+
+### Tests
+- `feat114_test.go`: 12 forms of `duration` through the real search; 8 fail on 1.20.1.
+
 ## 1.20.1 (2026-11-11)
 
 ### Server (task 143, left notes of task 142)

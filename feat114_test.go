@@ -558,7 +558,7 @@ func TestImmichDurationSeconds(t *testing.T) {
 		{"IMAGE", "0:00:09", 0},
 	}
 	for _, c := range cases {
-		if got := (immichAsset{Type: c.typ, Duration: c.dur}).seconds(); got != c.want {
+		if got := (immichAsset{Type: c.typ, Duration: immichDuration(clockSeconds(c.dur))}).seconds(); got != c.want {
 			t.Errorf("%s %q: %v, want %v", c.typ, c.dur, got, c.want)
 		}
 	}
@@ -1030,5 +1030,57 @@ func TestUndoPhotoPinKeepsAnnotatedTwin(t *testing.T) {
 	a.db.QueryRow(`SELECT note FROM pins WHERE cluster_key = ?`, key).Scan(&note)
 	if note != "lovely café" {
 		t.Errorf("the annotated pin was lost: %q", note)
+	}
+}
+
+// --- Immich 3 and 4: duration is whole milliseconds, null for a photo (task 279) ---
+
+// searchAnswer runs searchRange against an Immich that answers one page with these items.
+func searchAnswer(t *testing.T, items string) ([]immichAsset, error) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"assets":{"items":[` + items + `],"nextPage":null}}`))
+	}))
+	defer srv.Close()
+	c := &immichClient{baseURL: srv.URL, apiKey: "key", http: srv.Client()}
+	return c.searchRange(time.Now().Add(-time.Hour), time.Now())
+}
+
+func TestSearchReadsEveryDurationForm(t *testing.T) {
+	cases := []struct {
+		name, typ, dur string
+		want           float64
+	}{
+		{"ms", "VIDEO", `12346`, 12.3},
+		{"ms, zero", "VIDEO", `0`, 0},
+		{"ms, the spec's maximum", "VIDEO", `2147483647`, 2147483.6},
+		{"ms, negative", "VIDEO", `-5000`, 0},
+		{"ms, too big for a float", "VIDEO", `1e999`, 0},
+		{"Immich 2 text", "VIDEO", `"0:00:12.345678"`, 12.3},
+		{"null on a video", "VIDEO", `null`, 0},
+		{"null on a photo", "IMAGE", `null`, 0},
+		{"ms on a moving photo (gif)", "IMAGE", `900`, 0},
+		{"unreadable text", "VIDEO", `"garbage"`, 0},
+		{"an object", "VIDEO", `{"ms":5}`, 0},
+		{"true", "VIDEO", `true`, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, err := searchAnswer(t, `{"id":"a","type":"`+c.typ+`","duration":`+c.dur+`},{"id":"b","type":"IMAGE","duration":null}`)
+			if err != nil {
+				t.Fatalf("one odd duration failed the whole search: %v", err)
+			}
+			if len(got) != 2 {
+				t.Fatalf("got %d assets, want 2", len(got))
+			}
+			if s := got[0].seconds(); s != c.want {
+				t.Errorf("seconds = %v, want %v", s, c.want)
+			}
+		})
+	}
+	got, err := searchAnswer(t, `{"id":"a","type":"VIDEO"}`)
+	if err != nil || len(got) != 1 || got[0].seconds() != 0 {
+		t.Errorf("no duration at all: %v, %v", got, err)
 	}
 }
